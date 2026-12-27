@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:,"><link rel="stylesheet" href="ui.css">
+<title>课程项目任务与验收管理系统</title></head>
+<body><div id="app" v-cloak>
+<section class="login" v-if="!s && ready">
+<div class="brand">✓</div><small>课程项目任务与验收管理系统　/　V3</small>
+<h1>进入验收工作台</h1>
+<p>登记员负责提交记录，复核员独立核对。<br>请输入启动窗口中对应角色的临时口令。</p>
+<form @submit.prevent="login"><input aria-label="临时口令" type="password" inputmode="numeric" v-model="pin" maxlength="8" autocomplete="off" required placeholder="8 位数字"><button :disabled="busy">进入工作台</button></form>
+<p class="meta" role="status">{{msg}}</p></section>
+<template v-if="s">
+<header><div class="identity"><div class="brand">✓</div><div><small>课程项目任务与验收管理系统　 /　V3</small><h1>验收工作台</h1></div></div>
+<div class="row"><b class="badge">{{s.role}}</b><button class="light" :disabled="busy" @click="refresh">刷新记录</button>
+<button class="light" :disabled="busy||pending" @click="logout">退出</button></div></header>
+<div class="metrics" v-if="s">
+<div class="metric" v-for="(value,label) in metrics" :key="label">{{label}}<b>{{value}}</b></div></div>
+<div class="workspace"><nav><button v-for="(label,key,i) in tabs" :data-tab="key" :aria-current="tab===key?'page':null" :class="{active:tab===key}" @click="go(key)"><span>0{{i+1}}</span>{{label}}</button></nav>
+<div class="desk"><div class="row heading"><h2>{{tabs[tab]}}</h2><small>{{author?'登记、执行和送审':'核对、复测和裁定'}}　 /　{{s.ai}}</small></div>
+<p id="msg" role="status" :class="{error}">{{msg}}</p>
+<section id="create" v-if="author && tab==='work'">
+<form class="row" @submit.prevent="save($event,'add',{},'登记任务')">
+<input name="title" id="t" placeholder="待开发的功能" maxlength="80" required>
+<input name="owner" id="o" placeholder="负责人代号" maxlength="80" required><button :disabled="busy">登记任务</button></form></section>
+<main v-if="s">
+<div v-if="['work','bugs','log'].includes(tab)" class="row"><input v-model.trim="query" placeholder="输入关键词筛选">
+<select v-model="kind" aria-label="筛选类型"><option value="">全部</option><option v-for="x in filters">{{x}}</option></select></div>
+<select v-if="tab==='plan'" v-model="order" aria-label="计划排序"><option>按日期</option><option>紧急优先</option><option>只看逾期</option></select>
+<select v-if="tab==='scenario'" v-model="result" aria-label="执行结果"><option>全部用例</option><option>待测</option><option>通过</option><option>失败</option></select>
+<section v-if="tab==='summary'">
+<h2>按负责人统计</h2>
+<div v-for="x in totals"><p>{{x.owner}} · 已登记 {{x.done}} / {{x.count}} · 未登记 {{x.count-x.done}}</p><div class="bar"><div :style="{width:x.done/x.count*100+'%'}"></div></div></div>
+<p>已关闭缺陷 {{s.issues.filter(i=>i.resolution).length}} / {{s.issues.length}} · 历史记录 {{s.history.length}} 条</p>
+<button @click="download">导出 JSON 快照</button>
+</section>
+<template v-else>
+<div v-if="!rows.length" class="empty">{{tab==='bugs'?'没有符合条件的缺陷。可在任务里登记问题。':s.tasks.length?'暂无匹配结果，请调整筛选条件。':'还没有任务，请由登记员创建第一条记录。'}}</div>
+<article v-for="t in rows" :key="tab+t.id">
+<template v-if="tab==='bugs'">
+<h2>缺陷 #{{t.id}} · {{title(t.work_id)}}</h2><p>{{t.problem}}</p>
+<p v-if="t.resolution">已关闭 · {{t.resolution}}</p>
+<entry-form v-else-if="!author" path="resolve" :task="t.work_id" :extra="{issue:t.id}" label="关闭缺陷" hint="修复内容与复测结果"></entry-form><p v-else class="meta">待复核员复测关闭</p>
+</template>
+<template v-else-if="tab==='log'"><small>{{t.actor}} · {{t.created}} UTC · {{title(t.work_id)}}</small><h2>{{t.action}}</h2><p>{{t.note}}</p></template>
+<template v-else>
+<div class="cardhead"><h2><i>#{{t.id}}</i> {{t.title}}</h2><button class="link" v-if="next(t)[0]!==tab" @click="go(next(t)[0])">{{next(t)[1]}} →</button></div>
+<p class="meta">{{t.owner}}　·　版本 {{t.revision}}　·　{{t.done?'已登记成果':decision(t)?.status||'待验收'}}</p>
+<template v-if="tab==='work'">
+<template v-if="t.done"><p>成果依据 · {{t.evidence}}</p>
+<entry-form v-if="author" path="reopen" :task="t.id" label="重新打开" hint="重开原因"></entry-form></template>
+<template v-else>
+<p v-if="s.issues.some(i=>i.work_id===t.id&&!i.resolution)">存在待复测缺陷，请先关闭。</p>
+<entry-form v-if="author" path="finish" :task="t.id" label="登记成果" hint="提交记录或测试依据"></entry-form>
+<entry-form path="issue" :task="t.id" label="登记缺陷" hint="描述可复现的问题"></entry-form></template>
+<details><summary>AI 验收建议</summary>
+<p>{{s.ai}} · {{s.ai.includes('百炼')?'仅发送固定虚构样例「图书检索框为空」，需事先确认免费授权。':'本机模式仅处理任务标题。'}}建议不写入验收记录。</p>
+<button :disabled="pending" @click="suggest(t.id)">生成验收建议</button><p role="status" class="answer">{{answers[t.id]}}</p></details></template>
+<template v-else-if="tab==='plan'">
+<p>{{plan(t)?plan(t).due+' · '+plan(t).priority+(late(t)?' · 已逾期':''):'未排期'}}</p>
+<template v-if="!t.done && author">
+<form class="row" @submit.prevent="save($event,'plan',{id:t.id},plan(t)?'修改计划':'设定计划')">
+<input name="due" type="date" required :value="plan(t)?.due"><select name="priority" :value="plan(t)?.priority||'普通'"><option>普通</option><option>紧急</option></select>
+<button :disabled="busy">{{plan(t)?'修改计划':'设定计划'}}</button></form>
+<entry-form v-if="plan(t)" path="unplan" :task="t.id" label="取消排期" hint="取消原因"></entry-form>
+</template></template>
+<template v-else-if="tab==='criterion'">
+<p class="meta">{{author?'登记员可增删条件，复核员负责确认。':'逐条填写观察结果后再核对。'}}</p><p>已核对 {{children(t).filter(x=>x.ok).length}} / {{children(t).length}}</p>
+<entry-form v-if="!t.done && author" path="check" :task="t.id" label="添加条件" hint="可观察的验收条件"></entry-form>
+<div v-for="r in children(t)" :key="r.id" class="panel">
+<p>#{{r.id}} {{r.label}} · {{r.ok?'已核对':'待核对'}}</p>
+<template v-if="!t.done">
+<entry-form v-if="!author" path="toggle" :task="t.id" :extra="{item:r.id,ok:1-r.ok}" :label="r.ok?'取消核对':'确认核对'" hint="核对说明"></entry-form>
+<entry-form v-if="author" path="drop" :task="t.id" :extra="{item:r.id}" label="移除条件" hint="移除原因"></entry-form>
+</template></div></template>
+<template v-else-if="tab==='scenario'">
+<form class="row" v-if="!t.done && author" @submit.prevent="save($event,'case',{id:t.id},'新增用例')"><input name="steps" placeholder="操作步骤" required maxlength="250"><input name="expected" placeholder="预期结果" required maxlength="250"><button :disabled="busy">新增用例</button></form>
+<div v-for="r in children(t).filter(x=>result==='全部用例'||x.result===result)" class="panel" :key="r.id">
+<h2>用例 #{{r.id}} · {{r.result}}</h2><p>步骤 · {{r.steps}}</p><p>预期 · {{r.expected}}</p><p v-if="r.actual">实测 · {{r.actual}}</p>
+<form v-if="!t.done && author" class="row" @submit.prevent="save($event,'run',{id:t.id,item:r.id},'记录结果')"><input name="note" placeholder="实际观察" required maxlength="250"><select name="result"><option>失败</option><option>通过</option></select><button :disabled="busy">记录结果</button></form></div></template>
+<template v-else-if="tab==='decision'">
+<p class="meta" v-if="!t.done">送审前须关闭所有缺陷，至少一项清单已核对、一条用例已通过，且全部达标。</p>
+<p>{{decision(t)?decision(t).status+' · 最近说明 · '+decision(t).note:'尚未发起评审'}}</p>
+<entry-form v-for="x in actions(t)" :key="x" :task="t.id" path="assess" :extra="{status:x}" :label="x==='待审'?'送审':x" :hint="x==='待审'?'送审依据':x+'说明'"></entry-form>
+</template></template></article></template></main></div></div></template>
+</div><script src="vue.global.prod.js"></script><script src="ui.js"></script></body></html>
